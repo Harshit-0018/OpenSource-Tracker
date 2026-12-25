@@ -51,3 +51,9 @@ The primary data source is GitHub public search, capped at 1,000 per category. M
 Run `npm test` for deterministic unit and mocked integration tests. Run `npm run build` for production compilation and type checking. GitHub Actions runs both without secrets. Provider consent, live API compatibility and deployment require separate smoke tests.
 
 MIT licensed. See CONTRIBUTING.md.
+
+## Public GitHub mode
+
+Enter a GitHub login on Overview or bookmark the site with #github=YOUR-LOGIN. No OAuth, database, ChatGPT session or server secret is needed for this mode. The browser remembers the last profile and stores its journal and planner locally. Use a trusted browser profile. The link does not authenticate an account. Other devices do not receive your notes.
+
+Opening the page fetches public data directly from GitHub. While visible it refreshes every 35 minutes. Sync now also runs a refresh. Search covers up to 500 recent authored items, 100 assigned open issues and 100 mentions. Reviews, comments, closing references and check runs are sampled for six active PRs with upstream prioritized. Counts for reviews reflect sampled results only. Anonymous API limits may temporarily delay updates, especially on shared networks. No background monitoring or email access runs in this mode.

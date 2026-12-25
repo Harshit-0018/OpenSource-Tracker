@@ -1,4 +1,5 @@
 "use client";
+import { publicSync, username } from "./public";
 import { useEffect, useState } from "react";
 import {
   LayoutDashboard,
@@ -154,18 +155,26 @@ export default function Page() {
     [filters, F] = useState(["", "", "", "", "", ""]),
     [selected, select] = useState(""),
     [collapsed, toggle] = useState(false);
-  const live = mode === "GitHub",
+  const direct = mode === "Public",
+    live = mode === "GitHub",
     sample = mode === "Demo",
     offline = mode === "Snapshot";
-  async function refresh() {
+  async function refresh(user = direct ? data?.login : undefined) {
     spin(true);
     msg("");
     try {
-      const res = await api("sync", {});
+      const res = user ? await publicSync(user) : await api("sync", {});
       if (!res.rows) throw Error();
       set((d) => ({ ...d!, ...res }));
     } catch {
-      msg("Sync failed. Last saved data retained. Reconnect GitHub or retry.");
+      if (user)
+        msg(
+          "Public sync failed. Check your username or retry after GitHub’s rate limit resets. Last successful data retained.",
+        );
+      else
+        msg(
+          "Sync failed. Last saved data retained. Reconnect GitHub or retry.",
+        );
     } finally {
       spin(false);
     }
@@ -189,6 +198,26 @@ export default function Page() {
           if (!d.sync || Date.now() - Date.parse(d.sync) > 900000) refresh();
         } else {
           config(d.configured);
+          const params = new URLSearchParams(location.hash.slice(1));
+          const user = (
+            params.get("github") ||
+            localStorage.getItem("publicLogin") ||
+            ""
+          ).trim();
+          if (username.test(user)) {
+            localStorage.setItem("publicLogin", user);
+            modeSet("Public");
+            set({
+              login: user,
+              rows: [],
+              notes: JSON.parse(
+                localStorage.getItem("publicNotes-" + user.toLowerCase()) ||
+                  "{}",
+              ),
+            });
+            refresh(user);
+            return;
+          }
           modeSet("Demo");
           set({
             ...demo,
@@ -199,13 +228,16 @@ export default function Page() {
       .catch(() => msg("Could not load workspace. Reload to retry."));
   }, []);
   useEffect(() => {
-    if (live) {
-      const timer = setInterval(() => {
-        if (!document.hidden && !busy) refresh();
-      }, 900000);
+    if (live || direct) {
+      const timer = setInterval(
+        () => {
+          if (!document.hidden && !busy) refresh();
+        },
+        direct ? 2100000 : 900000,
+      );
       return () => clearInterval(timer);
     }
-  }, [live, busy]);
+  }, [live, direct, busy]);
   if (!data) return <main>{error || "Opening tracker…"}</main>;
   const { login, notes, rows, sync } = data;
   const work = rows.filter((r) => !r.mentioned),
@@ -229,7 +261,11 @@ export default function Page() {
     try {
       if (live) {
         if (!(await api("notes", { key, value })).ok) throw Error();
-      } else localStorage.setItem("notes-" + login, JSON.stringify(n));
+      } else
+        localStorage.setItem(
+          direct ? "publicNotes-" + login.toLowerCase() : "notes-" + login,
+          JSON.stringify(n),
+        );
       set((d) => ({ ...d!, notes: n }));
       msg("Saved.");
       return true;
@@ -618,8 +654,8 @@ export default function Page() {
             >
               {dark ? <Sun /> : <Moon />}
             </button>
-            {live ? (
-              <Button disabled={busy} onClick={refresh}>
+            {live || direct ? (
+              <Button disabled={busy} onClick={() => refresh()}>
                 <RefreshCw />
                 {busy ? "Syncing…" : "Sync now"}
               </Button>
@@ -633,12 +669,54 @@ export default function Page() {
         <p>
           {sample
             ? "Demo · Fictional sample data · Notes saved locally"
-            : offline
-              ? "Public GitHub snapshot · Offline · Notes saved locally · Reviews and checks sampled for open PRs only · Approval total unavailable"
-              : "GitHub · Public contributions"}{" "}
+            : direct
+              ? "Public GitHub · Refreshes every 35 min while visible · Local notes · Reviews and checks sampled on open PRs"
+              : offline
+                ? "Public GitHub snapshot · Offline · Notes saved locally · Reviews and checks sampled for open PRs only · Approval total unavailable"
+                : "GitHub · Public contributions"}{" "}
           {sync && " · Last sync " + new Date(sync).toLocaleString()}{" "}
           {data.warning}
         </p>
+        {(sample || direct) && (page === 0 || page === 5) && (
+          <form
+            className="filters"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const name = String(
+                new FormData(e.currentTarget).get("login"),
+              ).trim();
+              if (!username.test(name)) {
+                msg("Enter a valid GitHub username.");
+                return;
+              }
+              location.hash = "github=" + name;
+              location.reload();
+            }}
+          >
+            <input
+              name="login"
+              aria-label="GitHub username"
+              placeholder="GitHub username"
+              required
+              defaultValue={direct ? login : ""}
+            />
+            <Button variant="default">
+              {direct ? "Switch profile" : "Track live GitHub"}
+            </Button>
+            {direct && (
+              <button
+                type="button"
+                onClick={() => {
+                  localStorage.removeItem("publicLogin");
+                  location.hash = "";
+                  location.reload();
+                }}
+              >
+                Return to demo
+              </button>
+            )}
+          </form>
+        )}
         {error && <p role="status">{error}</p>}
         {page === 0 && (
           <>
@@ -660,7 +738,8 @@ export default function Page() {
                     <Icon />
                     <small>{k}</small>
                     <b>
-                      {(!sync && live) || (offline && k === "Approved")
+                      {(!sync && (live || direct)) ||
+                      ((offline || direct) && k === "Approved")
                         ? "—"
                         : v}
                     </b>
@@ -850,7 +929,7 @@ export default function Page() {
                 ? "Offline snapshot. Use the Next.js app for synchronization."
                 : sample
                   ? "Configure server environment variables to enable GitHub OAuth."
-                  : "GitHub connected · Automatic sync every 15 minutes while visible."}
+                  : "GitHub public data · Automatic sync while visible."}
             </p>
             <p>
               Totals include personal PRs. Approval counts cover known reviews.
@@ -897,7 +976,11 @@ export default function Page() {
             {!live && (
               <Button
                 onClick={() => {
-                  localStorage.removeItem("notes-" + login);
+                  localStorage.removeItem(
+                    direct
+                      ? "publicNotes-" + login.toLowerCase()
+                      : "notes-" + login,
+                  );
                   location.reload();
                 }}
               >
