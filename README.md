@@ -1,12 +1,86 @@
+I built this because I couldn’t keep track of my PR history, comments, and merges while working on several issues at once. OpenSource Tracker started as a personal project to keep my contribution records in one place.
+
 # OpenSource Tracker
 
-A private dashboard for public GitHub contributions. Review your current task, inspect CI, open the original discussion and keep a technical journal. The GSoC planner stores your own research and deadlines. It does not generate proposals or write to GitHub.
+[**Open the dashboard**](https://open-source-tracker-nu.vercel.app/) · [Screenshots](#screenshots) · [Architecture](#architecture) · [Run locally](#run-locally) · [Contribute](CONTRIBUTING.md)
+
+[![CI](https://github.com/Harshit-0018/OpenSource-Tracker/actions/workflows/ci.yml/badge.svg)](https://github.com/Harshit-0018/OpenSource-Tracker/actions/workflows/ci.yml)
+[![License MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+
+## What I kept losing track of
+
+- **Where did the maintainer reply?** I’d remember the discussion but have to reopen the issue, the PR and several notifications to find the exact comment.
+- **Whose turn was it?** Some PRs needed a change from me. Others were waiting for review. Both looked like open work when I scanned the list.
+- **Did it actually merge upstream?** An approval, a draft in my fork and a merge into the project’s default branch meant very different things for my record.
+- **What did I test?** By the time I wanted to describe a contribution on my résumé, I could find the patch more easily than I could remember how I verified it.
+- **What should I work on today?** I wanted to keep several conversations open while focusing on one contribution at a time.
+
+Now I start with the suggested action, follow the link back to GitHub and write down what I changed while it’s still fresh. I can export that journal as Markdown or CSV when I’m preparing for GSoC or updating my résumé.
+
+## Screenshots
+
+These screenshots show the deployed website in **demo mode**. The contributions are fictional. To see your own public activity, [open the dashboard](https://open-source-tracker-nu.vercel.app/), enter your GitHub username and select **Track live GitHub**.
+
+### Overview
+
+The top action tells me where to start. The cards separate submitted PRs, approvals and merges so I can see what’s still in progress.
+
+![Light dashboard with summary cards, one suggested action and recent contributions](docs/images/overview.png)
+
+### Contributions
+
+I can narrow the list by repository, status or date, then scroll across to the linked issue, discussion and journal.
+
+![Dark contribution log with search, date filters, checks and review decisions](docs/images/contributions.png)
+
+### GSoC preparation
+
+I keep mentor names, warm-up tasks, deadlines and policy links beside the relevant contributions. Participation starts as **Unverified**. I check the official program page myself, and I write my own proposal.
+
+![GSoC tracker with an expanded organization and preparation notes](docs/images/planner.png)
+
+## Architecture
+
+The same Next.js interface supports three ways to use the tracker. The public website works without a server-side account. A self-hosted installation can add private storage and optional email notifications.
+
+| Mode | Data source | Where notes live | Refresh |
+| --- | --- | --- | --- |
+| Demo | Fictional examples | Current browser | Static |
+| Public GitHub | GitHub REST API, called directly from the browser | Current browser, per username | On load, manually and every 35 minutes while visible |
+| Connected | GitHub OAuth and GraphQL through Next.js | Supabase PostgreSQL | On sign-in when stale, manually and every 15 minutes while visible |
+
+```mermaid
+flowchart TD
+  UI[Next.js dashboard] -->|Public profile| REST[GitHub REST API]
+  UI -->|Demo and public notes| Local[Browser storage]
+  UI -->|Connected session| API[Next.js route handlers]
+  API -->|OAuth| GH[GitHub GraphQL API]
+  API -->|Optional read-only access| Mail[Gmail metadata]
+  API -->|PostgREST| DB[(Supabase PostgreSQL)]
+```
+
+### How a contribution becomes a next action
+
+1. **Collect.** [Public REST](app/public.ts) and [connected GraphQL](app/github.ts) collect authored work, assignments and mentions. The importer uses the GitHub URL to avoid counting the same item twice.
+2. **Interpret.** The importer separates review decisions from merge state, distinguishes bots from people and checks the target branch. It uses check names to classify failures, so an ambiguous failure still needs inspection.
+3. **Prioritize.** [The ranking rules](app/model.ts) put requested changes and failing tests ahead of pending reviews. An assigned issue with a linked active PR doesn’t become a second task. Personal repositories stay out of the suggested queue.
+4. **Display.** [The dashboard](app/page.tsx) renders the queue, filters, journal and planner with React, TypeScript, Tailwind CSS and a Radix/CVA button. GitHub remains the source of truth. The tracker never posts comments, opens PRs or merges changes.
+
+### Coverage and limits
+
+Public mode searches up to 500 recent authored items, 100 open assignments and 100 mentions. It samples reviews, comments and checks for up to six active PRs, prioritizing upstream work. Anonymous GitHub rate limits can delay refreshes. A dash means a value is unavailable or doesn’t apply.
+
+Connected mode searches up to 1,000 results per category and samples the latest 15 comments and reviews, one closing issue and up to 40 check contexts per PR. Neither mode provides a complete archive of inline threads, standalone commits or private repositories. Closing the browser stops scheduled refreshes.
+
+A public profile link identifies a username only. Anyone using the same browser profile can read locally saved notes. Export your journal before clearing browser storage.
 
 ## Run locally
 
 Use Node.js 24 and npm. Start with no credentials for the fictional demo.
 
 ```sh
+git clone https://github.com/Harshit-0018/OpenSource-Tracker.git
+cd OpenSource-Tracker
 npm ci
 npm test
 npm run dev
@@ -40,20 +114,8 @@ Push this source alone to your own repository. Import the repository as a Next.j
 - Removing an organization hides its planning entry. Add its login again to restore it. GitHub history remains intact. Customize default targets in app/model.ts. Participation starts unverified. Check an official 2027 page personally and record the evidence URL before selecting verified. The app validates the domain only.
 - Settings can clear stored tokens or delete your database row. Revoke OAuth grants separately at GitHub and Google. Exports and local demo notes remain under your control. Notes, feedback and subjects are private database fields, not end-to-end encrypted.
 
-## Architecture and limits
-
-Next.js App Router, TypeScript, Tailwind and a locally adapted shadcn-style Radix/CVA button. The server route owns sessions, OAuth, PostgREST and synchronization. app/github.ts normalizes GraphQL and app/model.ts contains ranking, statistics and export rules.
-
-The primary data source is GitHub public search, capped at 1,000 per category. Mentions appear in activity. Each result samples the latest 15 comments and reviews, first linked closing issue and up to 40 check contexts. Commit counts and links cover tracked PRs only. Inline threads, standalone commits, private repositories and comprehensive event history are outside the current importer. Large accounts may encounter timeouts or API limits. The feed displays latest activity per item. Sync replaces the cached snapshot. Save journal entries for long-term retention.
-
 ## Verification
 
 Run `npm test` for deterministic unit and mocked integration tests. Run `npm run build` for production compilation and type checking. GitHub Actions runs both without secrets. Provider consent, live API compatibility and deployment require separate smoke tests.
 
 MIT licensed. See CONTRIBUTING.md.
-
-## Public GitHub mode
-
-Enter a GitHub login on Overview or bookmark the site with #github=YOUR-LOGIN. No OAuth, database, ChatGPT session or server secret is needed for this mode. The browser remembers the last profile and stores its journal and planner locally. Use a trusted browser profile. The link does not authenticate an account. Other devices do not receive your notes.
-
-Opening the page fetches public data directly from GitHub. While visible it refreshes every 35 minutes. Sync now also runs a refresh. Search covers up to 500 recent authored items, 100 assigned open issues and 100 mentions. Reviews, comments, closing references and check runs are sampled for six active PRs with upstream prioritized. Counts for reviews reflect sampled results only. Anonymous API limits may temporarily delay updates, especially on shared networks. No background monitoring or email access runs in this mode.
