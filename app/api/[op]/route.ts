@@ -6,6 +6,7 @@ import {
   createDecipheriv,
 } from "node:crypto";
 import { github } from "../../github";
+import { cronAllowed, validDevice, syncGuard } from "../../cloud";
 export const maxDuration = 60;
 const e = process.env,
   base = e.APP_URL || "http://localhost:3000";
@@ -138,6 +139,28 @@ async function mail(refresh_token: string) {
     }),
   );
 }
+async function synchronize(row: any, background: boolean) {
+  const cred = unseal(row.credentials);
+  const result = await github(cred.gh, row.profile.login);
+  let messages = row.mail;
+  if (cred.gmail)
+    try {
+      messages = await mail(cred.gmail);
+    } catch {
+      result.warning += " Gmail refresh failed. Check label and authorization.";
+    }
+  const profile = {
+    ...result,
+    login: row.profile.login,
+    sync: new Date().toISOString(),
+  };
+  await db(syncGuard(row), "PATCH", {
+    profile,
+    mail: messages,
+    ...(background ? { background_at: profile.sync } : {}),
+  });
+  return { ...profile, mail: messages };
+}
 async function handle(req: NextRequest) {
   const op = req.nextUrl.pathname.split("/").pop()!,
     q = req.nextUrl.searchParams;
@@ -149,21 +172,51 @@ async function handle(req: NextRequest) {
   if (req.method === "POST" && req.headers.get("origin") !== base)
     return json({}, 403);
   if (
+    op === "cron" &&
+    (req.method !== "GET" ||
+      !cronAllowed(e.CRON_SECRET, req.headers.get("authorization")))
+  )
+    return json({}, 401);
+  if (
     !e.GH_CLIENT_ID ||
     !e.SUPABASE_URL ||
     !e.ENCRYPTION_KEY ||
     !e.GH_CLIENT_SECRET ||
     !e.SUPABASE_SERVICE_ROLE_KEY
   )
-    return json({ configured: false });
+    return json({ configured: false }, op === "me" ? 200 : 503);
+  if (op === "cron") {
+    if (!e.ALLOWED_LOGIN || !/^[a-z0-9-]+$/i.test(e.ALLOWED_LOGIN))
+      return json({}, 503);
+    const target = await db(
+      "?profile->>login=ilike." +
+        e.ALLOWED_LOGIN +
+        "&credentials=not.is.null&session_hash=not.is.null",
+    );
+    if (!target) return json({ skipped: true });
+    await synchronize(target, true);
+    return json({ ok: true });
+  }
   const sid = req.cookies.get("ost")?.value || random(),
     hash = createHash("sha256").update(sid).digest("hex"),
-    filter = "?session_hash=eq." + hash;
+    device = (() => {
+      try {
+        return unseal(sid);
+      } catch {
+        return null;
+      }
+    })(),
+    filter =
+      "?session_hash=eq." +
+      (validDevice(device) ? device.generation : random());
   const google = op === "google" || op === "gmail",
     redirect_uri = base + "/api/" + (google ? "gmail" : "callback");
   const home = NextResponse.redirect(base);
   if (op === "login" || op === "google") {
-    if (google && (!e.GOOGLE_CLIENT_ID || !(await db(filter))))
+    if (
+      google &&
+      (!e.GOOGLE_CLIENT_ID || !e.GOOGLE_CLIENT_SECRET || !(await db(filter)))
+    )
       return json({ error: "Configure Google and sign in first" }, 400);
     const state = random(),
       url = new URL(
@@ -211,7 +264,10 @@ async function handle(req: NextRequest) {
     if (google) {
       const row = await db(filter);
       if (!token.refresh_token) throw Error();
-      await db(filter, "PATCH", {
+      await db(syncGuard(row), "PATCH", {
+        auth_version: row.auth_version + 1,
+        mail: [],
+        profile: { ...row.profile, sync: null },
         credentials: seal({
           ...unseal(row.credentials),
           gmail: token.refresh_token,
@@ -229,19 +285,28 @@ async function handle(req: NextRequest) {
       )
         return json({ error: "Account not allowed" }, 403);
       const old = await db("?id=eq." + user.id),
-        id = random();
-      await db("", "POST", {
-        id: user.id,
-        session_hash: createHash("sha256").update(id).digest("hex"),
+        generation = old?.session_hash || random();
+      const identity = {
+        session_hash: generation,
         credentials: seal({
           ...(old?.credentials ? unseal(old.credentials) : {}),
           gh: token.access_token,
         }),
         profile: { ...old?.profile, login: user.login },
-        notes: old?.notes || {},
-        mail: old?.mail || [],
-      });
-      home.cookies.set("ost", id, { ...opts, maxAge: 2592000 });
+        auth_version: (old?.auth_version || 0) + 1,
+      };
+      if (old)
+        await db(
+          "?id=eq." + user.id + "&auth_version=eq." + old.auth_version,
+          "PATCH",
+          identity,
+        );
+      else await db("", "POST", { id: user.id, ...identity });
+      home.cookies.set(
+        "ost",
+        seal({ kind: "device", generation, expires: Date.now() + 2592000000 }),
+        { ...opts, maxAge: 2592000 },
+      );
     }
     return home;
   }
@@ -254,42 +319,45 @@ async function handle(req: NextRequest) {
       notes: row.notes,
       mail: row.mail,
       google: !!cred.gmail,
+      revision: row.revision,
+      backgroundAt: row.background_at,
+      gmailReady: !!(e.GOOGLE_CLIENT_ID && e.GOOGLE_CLIENT_SECRET),
+      cronReady: !!(
+        e.CRON_SECRET &&
+        e.CRON_SECRET.length >= 32 &&
+        e.ALLOWED_LOGIN?.toLowerCase() === row.profile.login.toLowerCase()
+      ),
     });
   if (req.method !== "POST") return json({}, 405);
   if (op === "sync") {
-    const result = await github(cred.gh, row.profile.login);
-    let messages = row.mail;
-    if (cred.gmail)
-      try {
-        messages = await mail(cred.gmail);
-      } catch {
-        result.warning +=
-          " Gmail refresh failed. Check label and authorization.";
-      }
-    const profile = {
-      ...result,
-      login: row.profile.login,
-      sync: new Date().toISOString(),
-    };
-    await db(filter, "PATCH", { profile, mail: messages });
-    return json({ ...profile, mail: messages });
+    return json(await synchronize(row, false));
   }
   if (op === "notes") {
-    const { key, value } = await req.json();
+    const { key, value, revision } = await req.json();
     if (
       typeof key !== "string" ||
       !value ||
       Object.values(value).some((v) => typeof v !== "string")
     )
       return json({}, 400);
-    await db(filter, "PATCH", { notes: { ...row.notes, [key]: value } });
+    if (revision !== row.revision) return json({ error: "Reload notes" }, 409);
+    await db(filter + "&revision=eq." + revision, "PATCH", {
+      revision: revision + 1,
+      notes: { ...row.notes, [key]: value },
+    });
   } else if (op === "unlink")
-    await db(filter, "PATCH", { credentials: seal({ gh: cred.gh }), mail: [] });
+    await db(syncGuard(row), "PATCH", {
+      auth_version: row.auth_version + 1,
+      credentials: seal({ gh: cred.gh }),
+      mail: [],
+    });
   else if (op === "logout" || op === "delete") {
     if (op === "delete") await db(filter, "DELETE");
     else
       await db(filter, "PATCH", {
         session_hash: null,
+        auth_version: row.auth_version + 1,
+        background_at: null,
         credentials: null,
         mail: [],
       });

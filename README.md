@@ -70,7 +70,7 @@ flowchart TD
 
 Public mode searches up to 500 recent authored items, 100 open assignments and 100 mentions. It samples reviews, comments and checks for up to six active PRs, prioritizing upstream work. Anonymous GitHub rate limits can delay refreshes. A dash means a value is unavailable or doesn’t apply.
 
-Connected mode searches up to 1,000 results per category and samples the latest 15 comments and reviews, one closing issue and up to 40 check contexts per PR. Neither mode provides a complete archive of inline threads, standalone commits or private repositories. Closing the browser stops scheduled refreshes.
+Connected mode searches up to 1,000 results per category and samples the latest 15 comments and reviews, one closing issue and up to 40 check contexts per PR. Neither mode provides a complete archive of inline threads, standalone commits or private repositories. Closing the browser stops browser polling. The owner can enable scheduled server refreshes below.
 
 A public profile link identifies a username only. Anyone using the same browser profile can read locally saved notes. Export your journal before clearing browser storage.
 
@@ -88,13 +88,21 @@ npm run dev
 
 Open http://localhost:3000. Demo notes stay in that browser. Once OAuth is configured, choose **Connect GitHub** to load your own account. Demo notes never migrate into a connected account.
 
-## Configure a personal installation
+## Cloud setup
+
+For the hosted project, set APP_URL to `https://open-source-tracker-nu.vercel.app`. Add the production callbacks `/api/callback` for GitHub and `/api/gmail` for Google to that origin. Keep all credentials in the Vercel production environment.
+
+- Run both SQL migrations in order. Existing installations need only 002. Sign in again after upgrading. Use the same GitHub account on each device. Public notes remain local. Reload before editing on another device. A stale save is rejected to protect newer changes.
+- Set ALLOWED_LOGIN to the owner's GitHub login. Generate a separate CRON_SECRET with `openssl rand -hex 32`. Deploy vercel.json to schedule the owner account at 01:00 UTC daily (around 06:30 IST). The job authenticates with a bearer secret and refreshes GitHub plus connected Gmail while the browser is closed. Check Settings for the last successful background GitHub update and any Gmail warning. A disconnected account is skipped.
+- In Settings, connect GitHub first and then Gmail after configuring Google and the notification label. Disconnecting GitHub signs out every device and stops background updates. Stored notes survive until account deletion.
+
+### Configure a personal installation
 
 1. Create a Supabase project. Run `supabase/migrations/001_tracker.sql` once in the SQL editor. This enables row-level security and denies access to browser roles. The server uses PostgREST with the legacy service_role JWT. Keep this powerful key server-side.
 2. Copy `.env.example` to `.env.local`. Fill in SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY. Set APP_URL to the exact origin with no trailing slash. Set ALLOWED_LOGIN to your GitHub login to restrict access. Leaving it blank permits any GitHub user to create a separate workspace.
 3. Run `openssl rand -hex 32` and save the result as ENCRYPTION_KEY in your private environment. Keep a secure backup. Tokens use AES-256-GCM. To rotate this key, clear credentials and session_hash for all rows first and reconnect.
 4. Under GitHub developer settings register a dedicated OAuth App with your origin as homepage and `http://localhost:3000/api/callback` as the local callback. Set GH_CLIENT_ID and GH_CLIENT_SECRET. No additional scopes are requested. Use separate apps for development and production.
-5. Restart the server, sign in, and compare a PR, its checks and reviewer with GitHub. Refresh manually or leave the dashboard visible for 15 minutes. A failed GitHub sync preserves the last snapshot. Only the latest login session for each account stays active.
+5. Restart the server, sign in, and compare a PR, its checks and reviewer with GitHub. Refresh manually or leave the dashboard visible for 15 minutes. A failed GitHub sync preserves the last snapshot. Sessions expire after 30 days.
 
 ## Optional Gmail
 
@@ -104,13 +112,13 @@ Create the Gmail label **OpenSourceTracker** and apply it only to relevant messa
 
 ## Deploy on Vercel
 
-Push this source alone to your own repository. Import the repository as a Next.js project, select Node 24, and use the included build command via npm run build. Set production environment values in Vercel, including APP_URL with the final HTTPS domain. Register the production OAuth callback URLs above, then redeploy. Keep preview environments disconnected or give them separate credentials. Check sign-in, synchronization, notes after reload, export and disconnect with a test account. No cron service is required.
+Push this source alone to your own repository. Import the repository as a Next.js project, select Node 24, and use the included build command via npm run build. Set production environment values in Vercel, including APP_URL with the final HTTPS domain. Register the production OAuth callback URLs above, then redeploy. Keep preview environments disconnected or give them separate credentials. Check sign-in, synchronization, notes after reload, export and disconnect with a test account. Vercel runs the daily job when configured.
 
 ## How to read the dashboard
 
 - Submitted includes non-draft authored PRs, including personal repositories. Merge rate divides merged by submitted. Open excludes drafts. Approval is independent of merge state. Organization counts group external owners, which can include individuals.
 - One suggested action appears above the table. Check failures are classified from job names. Investigate ambiguous failures before editing code. Questions use a question mark and recent response order. No automatic follow-ups.
-- Under Contributions, scroll across for journal entries. Markdown and CSV include merged PRs and saved journals. Export regularly. Saved notes persist across syncs, and simultaneous edits from different tabs can overwrite one another.
+- Under Contributions, scroll across for journal entries. Markdown and CSV include merged PRs and saved journals. Export regularly. Saved notes persist across syncs, and conflicting edits require a reload.
 - Removing an organization hides its planning entry. Add its login again to restore it. GitHub history remains intact. Customize default targets in app/model.ts. Participation starts unverified. Check an official 2027 page personally and record the evidence URL before selecting verified. The app validates the domain only.
 - Settings can clear stored tokens or delete your database row. Revoke OAuth grants separately at GitHub and Google. Exports and local demo notes remain under your control. Notes, feedback and subjects are private database fields, not end-to-end encrypted.
 
@@ -119,3 +127,4 @@ Push this source alone to your own repository. Import the repository as a Next.j
 Run `npm test` for deterministic unit and mocked integration tests. Run `npm run build` for production compilation and type checking. GitHub Actions runs both without secrets. Provider consent, live API compatibility and deployment require separate smoke tests.
 
 MIT licensed. See CONTRIBUTING.md.
+

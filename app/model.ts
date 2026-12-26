@@ -29,6 +29,10 @@ export type Data = {
   notes: Notes;
   mail?: { url: string; title: string; date: string }[];
   google?: boolean;
+  revision?: number;
+  backgroundAt?: string;
+  gmailReady?: boolean;
+  cronReady?: boolean;
   warning?: string;
 };
 export const targets = ["Elixpo", "Frappe", "Precogly", "FOSSASIA"];

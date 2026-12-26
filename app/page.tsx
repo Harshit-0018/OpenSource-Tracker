@@ -260,17 +260,22 @@ export default function Page() {
     const n = { ...notes, [key]: value };
     try {
       if (live) {
-        if (!(await api("notes", { key, value })).ok) throw Error();
+        if (!(await api("notes", { key, value, revision: data?.revision })).ok)
+          throw Error();
       } else
         localStorage.setItem(
           direct ? "publicNotes-" + login.toLowerCase() : "notes-" + login,
           JSON.stringify(n),
         );
-      set((d) => ({ ...d!, notes: n }));
+      set((d) => ({
+        ...d!,
+        notes: n,
+        ...(live ? { revision: (data?.revision || 0) + 1 } : {}),
+      }));
       msg("Saved.");
       return true;
     } catch {
-      msg("Save failed. Please retry.");
+      msg("Save failed. Copy your edits and reload to check for newer notes.");
       return false;
     }
   }
@@ -935,15 +940,55 @@ export default function Page() {
               Totals include personal PRs. Approval counts cover known reviews.
               A dash indicates unavailable or inapplicable data.
             </p>
+            {!live && !offline && (
+              <section>
+                <h2>Cloud sync</h2>
+                <p>
+                  {configured
+                    ? "Sign in on each device with the same GitHub account. Local notes remain on this browser."
+                    : "Cloud storage, Gmail and daily sync need server setup. Your current notes stay in this browser."}
+                </p>
+                {configured ? (
+                  <Button asChild>
+                    <a href="/api/login">Connect GitHub</a>
+                  </Button>
+                ) : (
+                  <a href="https://github.com/Harshit-0018/OpenSource-Tracker#cloud-setup">
+                    Setup instructions
+                  </a>
+                )}
+              </section>
+            )}
             {live && (
               <>
+                <h2>Cloud sync</h2>
+                <p>
+                  Notes saved to Supabase. Reload to see edits from another
+                  device. Disconnecting GitHub signs out all devices.
+                </p>
+                <p>
+                  Daily sync ·{" "}
+                  {data.cronReady ? "Configured" : "Setup required"} · Last
+                  background update{" "}
+                  {data.backgroundAt
+                    ? new Date(data.backgroundAt).toLocaleString()
+                    : "None recorded"}
+                </p>
+                <p>
+                  Gmail ·{" "}
+                  {data.google
+                    ? "Connected"
+                    : data.gmailReady
+                      ? "Available"
+                      : "Google OAuth setup required"}
+                </p>
                 <p>
                   Optional Gmail reads subject metadata from GitHub and GSoC
                   senders under the OpenSourceTracker label. Disconnecting
                   GitHub clears both stored tokens. Revoke grants in provider
                   settings.
                 </p>
-                {!data.google && (
+                {data.gmailReady && !data.google && (
                   <Button asChild>
                     <a href="/api/google">Connect Gmail</a>
                   </Button>
